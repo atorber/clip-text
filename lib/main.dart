@@ -71,17 +71,39 @@ class MainTabPage extends StatefulWidget {
 
 class MainTabPageState extends State<MainTabPage> {
   int currentIndex = 0;
-  final _pages = [
-    RecordPage(),
-    RecordingsListPage(), // 音频库
-    TextLibraryPage(), // 文本库 / 存档
-    SettingsPage(),
-  ];
+  final _recordingsKey = GlobalKey<RecordingsListPageState>();
+  final _textLibraryKey = GlobalKey<TextLibraryPageState>();
+
+  late final List<Widget> _pages;
+
+  @override
+  void initState() {
+    super.initState();
+    _pages = [
+      RecordPage(),
+      RecordingsListPage(key: _recordingsKey),
+      TextLibraryPage(key: _textLibraryKey),
+      SettingsPage(),
+    ];
+  }
+
+  void switchToTab(int index) {
+    setState(() => currentIndex = index);
+    _refreshTab(index);
+  }
+
+  void _refreshTab(int index) {
+    if (index == 1) {
+      _recordingsKey.currentState?.refreshList();
+    } else if (index == 2) {
+      _textLibraryKey.currentState?.refreshList();
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      extendBody: true, // Allow body to flow under the bottom nav bar
+      extendBody: true,
       body: _pages[currentIndex],
       bottomNavigationBar: ClipRRect(
         child: BackdropFilter(
@@ -94,7 +116,7 @@ class MainTabPageState extends State<MainTabPage> {
               children: [
                 _buildNavItem(0, Icons.mic, '录制'),
                 _buildNavItem(1, Icons.library_music, '音频'),
-                _buildNavItem(2, Icons.auto_awesome, 'AI对话'),
+                _buildNavItem(2, Icons.folder_copy, '转写存档'),
                 _buildNavItem(3, Icons.settings, '设置'),
               ],
             ),
@@ -109,9 +131,8 @@ class MainTabPageState extends State<MainTabPage> {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () {
-        setState(() {
-          currentIndex = index;
-        });
+        setState(() => currentIndex = index);
+        _refreshTab(index);
       },
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),

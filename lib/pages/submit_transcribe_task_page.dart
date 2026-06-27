@@ -198,11 +198,7 @@ class _SubmitTranscribeTaskPageState extends State<SubmitTranscribeTaskPage> {
               Navigator.pop(context);
               Navigator.of(context).pop();
               final mainTabState = context.findAncestorStateOfType<MainTabPageState>();
-              if (mainTabState != null && mainTabState.mounted) {
-                mainTabState.setState(() {
-                  mainTabState.currentIndex = 2;
-                });
-              }
+              mainTabState?.switchToTab(2);
             },
             child: const Text('确定'),
           ),
@@ -228,8 +224,11 @@ class _SubmitTranscribeTaskPageState extends State<SubmitTranscribeTaskPage> {
     );
   }
 
-  Future<void> _submitWithQwen() async {
-    final text = await QwenAsrService.transcribeAudioFile(audioPath: widget.audioPath);
+  Future<void> _submitWithQwen({void Function(String message)? onProgress}) async {
+    final text = await QwenAsrService.transcribeAudioFile(
+      audioPath: widget.audioPath,
+      onProgress: onProgress,
+    );
     final orderId = 'qwen_${DateTime.now().millisecondsSinceEpoch}';
 
     final transcript = {
@@ -256,11 +255,7 @@ class _SubmitTranscribeTaskPageState extends State<SubmitTranscribeTaskPage> {
               Navigator.pop(context);
               Navigator.of(context).pop();
               final mainTabState = context.findAncestorStateOfType<MainTabPageState>();
-              if (mainTabState != null && mainTabState.mounted) {
-                mainTabState.setState(() {
-                  mainTabState.currentIndex = 2;
-                });
-              }
+              mainTabState?.switchToTab(2);
             },
             child: const Text('确定'),
           ),
@@ -291,30 +286,49 @@ class _SubmitTranscribeTaskPageState extends State<SubmitTranscribeTaskPage> {
       return;
     }
 
+    final existing = await StorageService.getTranscriptByRecordingId(widget.audioPath);
+    if (existing != null) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('该录音已有转写任务，请勿重复提交')),
+      );
+      return;
+    }
+
     final config = await StorageService.getTranscribeApiConfig();
     final provider = config['provider'] ?? StorageService.transcribeProviderIflytek;
     final isQwen = provider == StorageService.transcribeProviderQwen;
 
     try {
       if (!mounted) return;
+      var progressMessage = isQwen ? '正在使用通义千问转写...' : '正在上传音频...';
+      StateSetter? dialogSetState;
       showDialog(
         context: context,
         barrierDismissible: false,
-        builder: (_) => AlertDialog(
-          content: Row(
-            children: [
-              const CircularProgressIndicator(),
-              const SizedBox(width: 20),
-              Expanded(
-                child: Text(isQwen ? '正在使用通义千问转写...' : '正在上传音频...'),
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (context, setDialogState) {
+            dialogSetState = setDialogState;
+            return AlertDialog(
+              content: Row(
+                children: [
+                  const CircularProgressIndicator(),
+                  const SizedBox(width: 20),
+                  Expanded(child: Text(progressMessage)),
+                ],
               ),
-            ],
-          ),
+            );
+          },
         ),
       );
 
+      void updateProgress(String message) {
+        progressMessage = message;
+        dialogSetState?.call(() {});
+      }
+
       if (isQwen) {
-        await _submitWithQwen();
+        await _submitWithQwen(onProgress: updateProgress);
       } else {
         await _submitWithIflytek();
       }
@@ -356,6 +370,14 @@ class _SubmitTranscribeTaskPageState extends State<SubmitTranscribeTaskPage> {
                     '当前引擎：${_provider == StorageService.transcribeProviderQwen ? '通义千问' : '讯飞'}',
                     style: TextStyle(color: Colors.grey[700]),
                   ),
+                  if (_provider == StorageService.transcribeProviderQwen &&
+                      (_fileSize ?? 0) > QwenAsrService.syncMaxAudioBytes) ...[
+                    SizedBox(height: 8),
+                    Text(
+                      '当前文件超过 10MB，将自动使用大文件异步转写',
+                      style: TextStyle(color: Colors.orange[800], fontSize: 13),
+                    ),
+                  ],
                   SizedBox(height: 32),
                   ElevatedButton(
                     onPressed: _submitTranscribeTask,

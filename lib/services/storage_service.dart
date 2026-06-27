@@ -128,6 +128,82 @@ class StorageService {
     };
   }
 
+  // 保存 S3 存储配置
+  static Future<void> saveS3Config({
+    String? endpoint,
+    String? bucket,
+    String? region,
+    String? accessKeyId,
+    String? secretAccessKey,
+    String? prefix,
+    bool usePathStyle = true,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('s3_endpoint', endpoint ?? '');
+    await prefs.setString('s3_bucket', bucket ?? '');
+    await prefs.setString('s3_region', region ?? 'us-east-1');
+    await prefs.setString('s3_access_key_id', accessKeyId ?? '');
+    await prefs.setString('s3_secret_access_key', secretAccessKey ?? '');
+    await prefs.setString('s3_prefix', prefix ?? '');
+    await prefs.setBool('s3_use_path_style', usePathStyle);
+  }
+
+  // 读取 S3 存储配置
+  static Future<Map<String, String?>> getS3Config() async {
+    final prefs = await SharedPreferences.getInstance();
+    return {
+      'endpoint': prefs.getString('s3_endpoint'),
+      'bucket': prefs.getString('s3_bucket'),
+      'region': prefs.getString('s3_region'),
+      'accessKeyId': prefs.getString('s3_access_key_id'),
+      'secretAccessKey': prefs.getString('s3_secret_access_key'),
+      'prefix': prefs.getString('s3_prefix'),
+      'usePathStyle': (prefs.getBool('s3_use_path_style') ?? true).toString(),
+    };
+  }
+
+  static Future<Map<String, Map<String, String>>> getAllRecordingCloudMeta() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString('recording_cloud_meta');
+    if (raw == null || raw.isEmpty) {
+      return {};
+    }
+    try {
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      return decoded.map((key, value) {
+        final map = Map<String, dynamic>.from(value as Map);
+        return MapEntry(
+          key,
+          map.map((k, v) => MapEntry(k, v.toString())),
+        );
+      });
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static Future<void> saveRecordingCloudMeta({
+    required String localPath,
+    required String objectKey,
+    required String objectUrl,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    final all = await getAllRecordingCloudMeta();
+    all[localPath] = {
+      'objectKey': objectKey,
+      'objectUrl': objectUrl,
+      'uploadedAt': DateTime.now().toIso8601String(),
+    };
+    await prefs.setString('recording_cloud_meta', jsonEncode(all));
+  }
+
+  static Future<void> removeRecordingCloudMeta(String localPath) async {
+    final prefs = await SharedPreferences.getInstance();
+    final all = await getAllRecordingCloudMeta();
+    all.remove(localPath);
+    await prefs.setString('recording_cloud_meta', jsonEncode(all));
+  }
+
   // 根据orderId查找转写任务
   static Future<Map<String, dynamic>?> getTranscriptByOrderId(String orderId) async {
     final transcripts = await getAllTranscripts();
@@ -142,8 +218,42 @@ class StorageService {
   static Future<void> deleteTranscriptById(String id) async {
     final file = await _getTranscriptFile();
     final list = await getAllTranscripts();
+    for (final item in list) {
+      if (item['id'] == id) {
+        final orderId = item['orderId']?.toString();
+        if (orderId != null && orderId.isNotEmpty) {
+          await clearAiChatHistoryByTranscriptId(orderId);
+        }
+        break;
+      }
+    }
     list.removeWhere((e) => e['id'] == id);
     await file.writeAsString(jsonEncode(list));
+  }
+
+  // 根据录音路径删除关联转写任务及 AI 历史
+  static Future<void> deleteTranscriptsByRecordingId(String recordingId) async {
+    final file = await _getTranscriptFile();
+    final list = await getAllTranscripts();
+    final orderIds = list
+        .where((e) => e['recordingId'] == recordingId)
+        .map((e) => e['orderId']?.toString())
+        .whereType<String>()
+        .where((id) => id.isNotEmpty);
+    for (final orderId in orderIds) {
+      await clearAiChatHistoryByTranscriptId(orderId);
+    }
+    list.removeWhere((e) => e['recordingId'] == recordingId);
+    await file.writeAsString(jsonEncode(list));
+  }
+
+  static Future<Map<String, dynamic>?> getTranscriptByRecordingId(String recordingId) async {
+    final transcripts = await getAllTranscripts();
+    try {
+      return transcripts.firstWhere((e) => e['recordingId'] == recordingId);
+    } catch (_) {
+      return null;
+    }
   }
 
   // 根据orderId更新转写任务内容

@@ -93,16 +93,53 @@ class _RecordPageState extends State<RecordPage> {
     if (!mounted) return;
     if (action == 'list') {
       final mainTabState = context.findAncestorStateOfType<MainTabPageState>();
-      if (mainTabState != null && mainTabState.mounted) {
-        mainTabState.setState(() {
-          mainTabState.currentIndex = 1;
-        });
-      }
+      mainTabState?.switchToTab(1);
     } else if (action == 'record') {
       _onRecordButtonPressed();
     }
     // 保存后清空recordPath
     recordPath = null;
+  }
+
+  Future<void> _handleRecordingStopped(String? path) async {
+    if (path == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('停止录音失败，未获取到录音文件')),
+        );
+      }
+      recordPath = null;
+      return;
+    }
+
+    if (!mounted) return;
+    final save = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('是否保存录音？'),
+        content: Text('录音完成，是否保存该录音？'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: Text('否'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: Text('是'),
+          ),
+        ],
+      ),
+    );
+    if (save == true) {
+      await _saveRecording(path);
+    } else {
+      try {
+        await File(path).delete();
+      } catch (e) {
+        print('删除临时文件失败: $e');
+      }
+      recordPath = null;
+    }
   }
 
   void _onRecordButtonPressed() async {
@@ -129,7 +166,11 @@ class _RecordPageState extends State<RecordPage> {
         _startTimer();
       } else {
         setState(() => isRecording = false);
-        // 可选：提示用户录音授权失败
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('录音启动失败，请检查录音与投屏权限')),
+          );
+        }
       }
     } else {
       print('准备停止录制');
@@ -138,38 +179,7 @@ class _RecordPageState extends State<RecordPage> {
       setState(() => isRecording = false);
       _stopTimer();
 
-      if (path != null) {
-        // 先询问是否保存
-        if (!mounted) return;
-        final save = await showDialog<bool>(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: Text('是否保存录音？'),
-            content: Text('录音完成，是否保存该录音？'),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(context).pop(false),
-                child: Text('否'),
-              ),
-              TextButton(
-                onPressed: () => Navigator.of(context).pop(true),
-                child: Text('是'),
-              ),
-            ],
-          ),
-        );
-        if (save == true) {
-          await _saveRecording(path);
-        } else {
-          // 不保存，删除临时文件
-          try {
-            await File(path).delete();
-          } catch (e) {
-            // 忽略删除临时文件的错误
-            print('删除临时文件失败: $e');
-          }
-        }
-      }
+      await _handleRecordingStopped(path);
     }
   }
 
@@ -183,41 +193,11 @@ class _RecordPageState extends State<RecordPage> {
     SystemAudioRecorder.setFloatingRecorderEventHandler((event) async {
       if (event == 'stop') {
         if (isRecording) {
+          final path = await SystemAudioRecorderService.stopRecord();
           setState(() => isRecording = false);
           _stopTimer();
           if (!mounted) return;
-          final save = await showDialog<bool>(
-            context: context,
-            builder: (context) => AlertDialog(
-              title: Text('是否保存录音？'),
-              content: Text('录音完成，是否保存该录音？'),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.of(context).pop(false),
-                  child: Text('否'),
-                ),
-                TextButton(
-                  onPressed: () => Navigator.of(context).pop(true),
-                  child: Text('是'),
-                ),
-              ],
-            ),
-          );
-          if (save == true) {
-            if (recordPath != null) {
-              await _saveRecording(recordPath!);
-            }
-          } else {
-            if (recordPath != null) {
-              try {
-                await File(recordPath!).delete();
-              } catch (e) {
-                // 忽略删除临时文件的错误
-                print('删除临时文件失败: $e');
-              }
-              recordPath = null;
-            }
-          }
+          await _handleRecordingStopped(path);
         }
       }
     });
@@ -363,164 +343,51 @@ class _RecordPageState extends State<RecordPage> {
               ],
             ),
           ),
-          const SizedBox(height: 24),
-          // Fake Realtime Transcription
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              color: AppColors.surfaceContainer,
-              borderRadius: BorderRadius.circular(32),
-            ),
-            child: Column(
+          const SizedBox(height: 32),
+          GestureDetector(
+            onTap: _onRecordButtonPressed,
+            child: Stack(
+              alignment: Alignment.center,
               children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Row(
-                      children: [
-                        Container(
-                          width: 6,
-                          height: 6,
-                          decoration: BoxDecoration(
-                            color: AppColors.tertiary,
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          '实时转录',
-                          style: TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.bold,
-                            color: AppColors.onSurface,
-                            letterSpacing: 1.0,
-                          ),
-                        ),
-                      ],
+                if (isRecording)
+                  Container(
+                    width: 120,
+                    height: 120,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: AppColors.tertiary.withAlpha(12),
                     ),
-                    Container(
-                      padding: const EdgeInsets.all(6),
-                      decoration: BoxDecoration(
-                        color: AppColors.surfaceContainerLowest,
-                        borderRadius: BorderRadius.circular(12),
+                  ),
+                Container(
+                  width: 88,
+                  height: 88,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: isRecording
+                          ? [AppColors.tertiary, AppColors.error]
+                          : [AppColors.primary, AppColors.primaryContainer],
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: AppColors.onSurface.withAlpha(38),
+                        blurRadius: 24,
+                        offset: Offset(0, 8),
                       ),
-                      child: Icon(Icons.open_in_full, size: 16, color: AppColors.primary),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                RichText(
-                  text: TextSpan(
-                    style: TextStyle(
-                      fontFamily: 'Inter',
-                      fontSize: 16,
-                      color: AppColors.onSurface.withAlpha(230),
-                      height: 1.6,
-                    ),
-                    children: [
-                      TextSpan(text: '“……声音的架构不仅仅是记录频率，而是捕捉说话者呼吸背后的'),
-                      WidgetSpan(
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 0),
-                          decoration: BoxDecoration(
-                            color: AppColors.primaryFixed,
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                          child: Text(
-                            '意图',
-                            style: TextStyle(color: AppColors.onPrimaryFixedVariant, fontSize: 16),
-                          ),
-                        ),
-                      ),
-                      TextSpan(text: '。当我们存档这些时刻时，我们本质上是在构建一个人类意识的图书馆……”'),
                     ],
+                  ),
+                  child: Icon(
+                    isRecording ? Icons.stop : Icons.mic,
+                    color: Colors.white,
+                    size: 40,
                   ),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 32),
-          // Controls
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-            children: [
-              Column(
-                children: [
-                  Container(
-                    width: 56,
-                    height: 56,
-                    decoration: BoxDecoration(
-                      color: AppColors.surfaceContainer,
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: Icon(Icons.description, color: AppColors.onSurfaceVariant),
-                  ),
-                  const SizedBox(height: 8),
-                  Text('笔记', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: AppColors.onSurfaceVariant, letterSpacing: 2)),
-                ],
-              ),
-              GestureDetector(
-                onTap: _onRecordButtonPressed,
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    if (isRecording)
-                      Container(
-                        width: 120,
-                        height: 120,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: AppColors.tertiary.withAlpha(12),
-                        ),
-                      ),
-                    Container(
-                      width: 88,
-                      height: 88,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: isRecording
-                            ? [AppColors.tertiary, AppColors.error]
-                            : [AppColors.primary, AppColors.primaryContainer],
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: AppColors.onSurface.withAlpha(38),
-                            blurRadius: 24,
-                            offset: Offset(0, 8),
-                          ),
-                        ],
-                      ),
-                      child: Icon(
-                        isRecording ? Icons.stop : Icons.mic,
-                        color: Colors.white,
-                        size: 40,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Column(
-                children: [
-                  Container(
-                    width: 56,
-                    height: 56,
-                    decoration: BoxDecoration(
-                      color: AppColors.surfaceContainer,
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: Icon(Icons.layers, color: AppColors.onSurfaceVariant),
-                  ),
-                  const SizedBox(height: 8),
-                  Text('图层', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: AppColors.onSurfaceVariant, letterSpacing: 2)),
-                ],
-              ),
-            ],
-          ),
-            const SizedBox(height: 80), // Space for bottom nav
+            const SizedBox(height: 80),
           ],
         ),
       ),

@@ -208,21 +208,21 @@ class _TranscribeTaskDetailPageState extends State<TranscribeTaskDetailPage> {
           // 其他错误
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('查询失败: \\${json['descInfo'] ?? json['failed'] ?? json['desc']}')),
+              SnackBar(content: Text('查询失败: ${json['descInfo'] ?? json['failed'] ?? json['desc']}')),
             );
           }
         }
       } else {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('HTTP错误: \\${response.statusCode}')),
+            SnackBar(content: Text('HTTP错误: ${response.statusCode}')),
           );
         }
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('查询异常: \\${e.toString()}')),
+          SnackBar(content: Text('查询异常: ${e.toString()}')),
         );
       }
     } finally {
@@ -304,9 +304,17 @@ class _TranscribeTaskDetailPageState extends State<TranscribeTaskDetailPage> {
 
     try {
       print('[CHAT] 调用ChatGPT服务...');
+      final priorMessages = _messages
+          .sublist(0, _messages.length - 1)
+          .map((m) => ChatHistoryMessage(
+                role: m.isUser ? 'user' : 'assistant',
+                content: m.content,
+              ))
+          .toList();
       final response = await ChatGptService.chatWithTranscript(
         transcriptText: transcriptText,
         userPrompt: messageText,
+        priorMessages: priorMessages,
       );
       
       print('[CHAT] ChatGPT服务调用成功');

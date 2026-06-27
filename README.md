@@ -1,70 +1,74 @@
 # ClipText
 
-一个安卓音频、视频声音内录转文字APP。转换的文本可以进一步与AI进行对话，直接生成总结、分析、提取要点等。
+一个 Android 音频、视频声音内录转文字 APP。转写完成后可在详情页与 AI 对话，进行总结、分析、提取要点等。
 
-亦可以作为学习使用dart开发简单应用的模板案例，代码百分百使用cursor自动生成。
+亦可以作为学习使用 Dart 开发简单应用的模板案例。
 
 ## 主要功能点
 
 ### 🎙️ 系统音频录制
-- **悬浮窗录制**：支持系统级悬浮窗录音，可录制任意应用的音频输出
-- **内录功能**：录制系统音频、视频声音、通话音频等
-- **后台录制**：支持后台持续录制，不影响其他应用使用
-- **多格式支持**：录制为WAV格式，保证音质
+
+- **悬浮窗录制**：支持系统级悬浮窗，可配合内录使用
+- **内录功能**：通过 MediaProjection 录制系统音频（当前默认绑定 Chrome 包名）
+- **后台录制**：录制过程中可切换应用
+- **WAV 格式**：录制完成后自动将 PCM 转为 WAV 保存至外部存储 `Recordings` 目录
+
+> 录制页波形为静态展示；「实时转录」「笔记」「图层」等 UI 尚未接入业务逻辑。
 
 ### 📝 智能语音转文字
-- **双引擎支持**：可在设置中切换 **讯飞** 或 **通义千问（DashScope）** 转写引擎
-- **讯飞语音识别**：集成讯飞录音文件转写 API，适合长音频异步处理，支持轮询查询结果
-- **通义千问 ASR**：集成阿里云百炼 `qwen3-asr-flash` 模型，同步返回转写结果，完整还原音频原文
-- **批量转写**：支持批量提交音频文件进行转写
-- **离线存储**：转写结果本地存储，支持离线查看
 
-### 🤖 AI智能对话
-- **ChatGPT集成**：支持OpenAI API和兼容接口
-- **上下文理解**：基于转写文本进行智能问答
-- **多种AI任务**：
-  - 📋 内容总结与提取要点
-  - 🔍 关键信息分析
-  - ❓ 智能问答
-  - 📊 数据整理
-  - ✍️ 文本润色
-- **对话历史**：保存AI对话记录，支持历史回顾
-- **Markdown渲染**：AI回复支持Markdown格式显示
+- **双引擎**：设置中可切换 **讯飞** 或 **通义千问（DashScope）**
+- **讯飞**：录音文件转写 API，异步提交，详情页手动刷新/轮询结果
+- **通义千问**：≤10MB 同步转写（`qwen3-asr-flash`）；>10MB 自动走 `qwen3-asr-flash-filetrans` 异步流程（临时 OSS 上传 + 轮询）
+- **单条转写**：在音频库对单条录音提交转写任务（无批量入口）
+- **本地存储**：转写任务与结果保存在本地 JSON 文件，支持离线查看
 
-### 📚 文本库管理
-- **分类管理**：按录音来源和时间分类管理转写文本
-- **搜索功能**：支持全文搜索，快速定位内容
-- **编辑功能**：支持文本编辑和标注
-- **导出分享**：支持文本复制和分享
+### 🤖 AI 智能对话
 
-### 🎵 音频播放
-- **内置播放器**：支持录音文件播放和进度控制
-- **播放状态管理**：显示播放进度、时长等信息
-- **音频信息**：显示文件大小、时长、格式等详细信息
+- **ChatGPT 兼容接口**：支持 OpenAI API 及兼容 Base URL
+- **基于转写文本问答**：首轮携带完整转写内容，多轮对话携带历史问答上下文
+- **对话历史**：按转写任务 orderId 持久化，再次打开 AI 面板可加载历史
+- **Markdown 渲染**：AI 回复支持 Markdown 显示
+- **复制与分享**：转写正文与 AI 回复均支持复制、系统分享
+
+> 使用 AI 功能前需在设置中配置 OpenAI API Key（可与转写配置分开保存）。
+
+### 📚 转写存档
+
+- **列表浏览**：按创建时间倒序展示所有转写任务
+- **状态标签**：区分「转换中」（文本为空）与「已转录」
+- **搜索**：按文件名或转写正文关键词过滤
+- **筛选**：全部 / 已转录 / 已同步（录音已上传 S3）/ 草稿（转写未完成）
+- **详情与 AI**：跳转转写详情页查看全文、播放原音频、发起 AI 对话
+
+### 🎵 音频库
+
+- **列表管理**：扫描本地 WAV 录音，显示大小、时间
+- **内置播放器**：播放/暂停、进度条、时长显示
+- **转写入口**：未提交任务显示「转写」；已提交显示「查看」或处理中状态
+- **S3 上传**：配置 S3/MinIO 后可上传录音至云端
+- **分享**：上传后可复制云端 URL 或通过系统分享（含微信等）
 
 ### ⚙️ 系统设置
-- **API配置**：
-  - 转写引擎选择（讯飞 / 通义千问）
-  - 讯飞语音转写 API 配置（AppID、SecretKey）
-  - 通义千问 ASR 配置（API Key、Base URL、模型名称）
-  - OpenAI API 配置（API Key、Base URL、模型选择）
-- **权限管理**：自动申请和管理录音、存储等权限
-- **数据管理**：支持数据备份和清理
+
+- **转写引擎**：讯飞（AppID + SecretKey）/ 通义千问（API Key、Base URL、模型）
+- **AI 配置**：OpenAI API Key、Base URL、模型（可选，AI 功能依赖此项）
+- **S3 云端存储**：Endpoint、Bucket、Region、AK/SK、前缀、Path-Style 开关
+- **权限**：录音、存储、悬浮窗、MediaProjection 等需在系统中授权
 
 ### 🔧 技术特性
-- **Flutter跨平台**：基于Flutter框架，支持Android平台
-- **原生插件**：自研system_audio_recorder插件实现系统音频录制
-- **本地存储**：使用SQLite和SharedPreferences进行数据持久化
-- **网络请求**：支持HTTP/HTTPS API调用
-- **Material Design**：遵循Material Design 3设计规范
 
-### 📱 用户体验
-- **直观界面**：底部导航栏设计，功能分区清晰
-- **实时反馈**：操作状态实时显示，加载进度可视化
-- **错误处理**：完善的异常处理和用户提示
-- **响应式设计**：适配不同屏幕尺寸
+- **Flutter**：目标平台 Android
+- **原生插件**：`system_audio_recorder` 实现系统音频录制
+- **本地存储**：SharedPreferences（配置）+ JSON 文件（转写、AI 历史、录音元数据）
+- **网络**：HTTP/HTTPS 调用讯飞、百炼、OpenAI 及 S3 兼容接口
+- **UI**：Material Design 3（Sonic Editorial 风格）
 
-## 功能简介
+## 应用结构
+
+底部四个 Tab：**录制** / **音频** / **转写存档** / **设置**
+
+## 功能截图
 
 ### 1. 录音
 
@@ -77,7 +81,7 @@
   <img src="./docs/images/2-1.jpg" alt="转文字" height="400">
 </div>
 
-### 3. 文本库
+### 3. 转写存档
 
 <div style="display: flex; gap: 20px; flex-wrap: wrap;">
   <img src="./docs/images/3-0.jpg" alt="文本库" height="400">
@@ -98,8 +102,9 @@ flutter pub get
 ```
 
 ### 2. 连接设备或启动模拟器
-- 连接一台 Android 设备（推荐 Android 10 及以上，已开启开发者模式和 USB 调试）。
-- 或在 Android Studio/VS Code 启动 Android 模拟器。
+
+- 连接 Android 真机（推荐 Android 10+，开启 USB 调试）
+- 或在 Android Studio / VS Code 启动模拟器
 
 ### 3. 运行项目
 
@@ -107,63 +112,58 @@ flutter pub get
 flutter run
 ```
 
-如有多个设备，先用 `flutter devices` 查看设备ID，再用：
+多设备时：
 
 ```bash
+flutter devices
 flutter run -d <设备ID>
 ```
 
-### 4. 构建Release版本
-
-使用提供的构建脚本可以自动构建并重命名APK文件：
+### 4. 构建 Release
 
 ```bash
 ./build_release.sh
 ```
 
-或者手动构建：
+或：
 
 ```bash
 flutter build apk --release
 ```
 
-构建完成后，APK文件将位于 `build/app/outputs/flutter-apk/` 目录下，文件名格式为 `clip-text-版本号.apk`（如：`clip-text-0.1.0.apk`）。
+APK 输出目录：`build/app/outputs/flutter-apk/`，脚本可重命名为 `clip-text-版本号.apk`。
 
 ### 5. 注意事项
-- **权限**：首次运行时，应用会请求录音、投屏等权限，请务必全部允许。
-- **Android 14 及以上**：需在 `AndroidManifest.xml` 中声明 `android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION` 和 `android.permission.CAPTURE_VIDEO_OUTPUT`，本项目已配置。
-- **录音功能**：如需录制系统音频，需在真机或支持音频投屏的模拟器上运行，部分模拟器可能不支持。
+
+- **权限**：首次运行需允许录音、存储、投屏等权限
+- **Android 14+**：已在 `AndroidManifest.xml` 声明 `FOREGROUND_SERVICE_MEDIA_PROJECTION` 等权限
+- **内录**：建议在真机测试；部分模拟器不支持 MediaProjection
 - **转写引擎**：
-  - **讯飞**：提交后异步处理，可在详情页刷新获取结果，适合较长音频。
-  - **通义千问**：提交后同步转写，结果立即可用；单文件建议不超过 10 MB。
-- **热重载/重启**：开发过程中可用 `r`（热重载）或 `R`（热重启）提升效率。
+  - 讯飞：异步，详情页刷新获取结果
+  - 通义千问：小文件同步；大文件自动异步 filetrans
+- **热重载**：开发时 `r` 热重载，`R` 热重启
 
 ### 6. 常用命令
 
-- 清理构建缓存
-  ```bash
-  flutter clean
-  flutter pub get
-  ```
-- 查看日志
-  ```bash
-  flutter logs
-  ```
+```bash
+flutter clean && flutter pub get
+flutter logs
+```
 
 ## API 服务
 
 ### 讯飞录音文件转写
 
-适用于长音频异步转写，需在设置中填写 AppID 与 SecretKey。
-
 https://console.xfyun.cn/services/lfasr
 
 ### 通义千问 ASR（DashScope）
 
-适用于同步转写，需在设置中选择「通义千问」并填写百炼 API Key。默认模型为 `qwen3-asr-flash`，默认 Base URL 为 `https://dashscope.aliyuncs.com/api/v1`（北京地域）；新加坡地域可使用 `https://dashscope-intl.aliyuncs.com/api/v1`。
+- 默认模型：`qwen3-asr-flash`
+- 默认 Base URL：`https://dashscope.aliyuncs.com/api/v1`（北京）；新加坡可用 `https://dashscope-intl.aliyuncs.com/api/v1`
+- [API 参考](https://help.aliyun.com/zh/model-studio/qwen-asr-api-reference)
+- [大文件临时上传](https://help.aliyun.com/zh/model-studio/get-temporary-file-url)
+- [获取 API Key](https://help.aliyun.com/zh/model-studio/get-api-key)
 
-https://help.aliyun.com/zh/model-studio/get-api-key
+### ChatGPT 兼容接口
 
-### ChatGPT 接口
-
-https://gptgod.online/
+示例代理：https://gptgod.online/

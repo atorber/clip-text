@@ -18,6 +18,13 @@ class _SettingsPageState extends State<SettingsPage> {
   final _chatGptApiKeyController = TextEditingController();
   final _chatGptBaseUrlController = TextEditingController();
   final _chatGptModelController = TextEditingController();
+  final _s3EndpointController = TextEditingController();
+  final _s3BucketController = TextEditingController();
+  final _s3RegionController = TextEditingController();
+  final _s3AccessKeyIdController = TextEditingController();
+  final _s3SecretAccessKeyController = TextEditingController();
+  final _s3PrefixController = TextEditingController();
+  bool _s3UsePathStyle = true;
   bool _loading = false;
 
   @override
@@ -40,6 +47,14 @@ class _SettingsPageState extends State<SettingsPage> {
     _chatGptApiKeyController.text = chatGptConfig['apiKey'] ?? '';
     _chatGptBaseUrlController.text = chatGptConfig['baseUrl'] ?? 'https://api.openai.com';
     _chatGptModelController.text = chatGptConfig['model'] ?? 'gpt-3.5-turbo';
+    final s3Config = await StorageService.getS3Config();
+    _s3EndpointController.text = s3Config['endpoint'] ?? '';
+    _s3BucketController.text = s3Config['bucket'] ?? '';
+    _s3RegionController.text = s3Config['region'] ?? 'us-east-1';
+    _s3AccessKeyIdController.text = s3Config['accessKeyId'] ?? '';
+    _s3SecretAccessKeyController.text = s3Config['secretAccessKey'] ?? '';
+    _s3PrefixController.text = s3Config['prefix'] ?? '';
+    _s3UsePathStyle = s3Config['usePathStyle'] != 'false';
     setState(() => _loading = false);
   }
 
@@ -62,6 +77,15 @@ class _SettingsPageState extends State<SettingsPage> {
       apiKey: _chatGptApiKeyController.text.trim(),
       baseUrl: _chatGptBaseUrlController.text.trim().isEmpty ? null : _chatGptBaseUrlController.text.trim(),
       model: _chatGptModelController.text.trim().isEmpty ? null : _chatGptModelController.text.trim(),
+    );
+    await StorageService.saveS3Config(
+      endpoint: _s3EndpointController.text.trim(),
+      bucket: _s3BucketController.text.trim(),
+      region: _s3RegionController.text.trim(),
+      accessKeyId: _s3AccessKeyIdController.text.trim(),
+      secretAccessKey: _s3SecretAccessKeyController.text.trim(),
+      prefix: _s3PrefixController.text.trim(),
+      usePathStyle: _s3UsePathStyle,
     );
     setState(() => _loading = false);
     
@@ -145,9 +169,8 @@ class _SettingsPageState extends State<SettingsPage> {
                   _buildInputField(
                     label: 'API 密钥',
                     controller: _chatGptApiKeyController,
-                    hint: 'sk-••••••••••••••••••••••••••••••••',
+                    hint: 'sk-••••••••••••••••••••••••••••••••（AI 功能需要）',
                     isPassword: true,
-                    validator: (v) => v == null || v.trim().isEmpty ? '请输入ChatGPT API Key' : null,
                   ),
                 ],
               ),
@@ -256,6 +279,80 @@ class _SettingsPageState extends State<SettingsPage> {
 
             const SizedBox(height: 32),
 
+            Row(
+              children: [
+                Icon(Icons.cloud_upload, color: AppColors.primary, size: 24),
+                const SizedBox(width: 12),
+                Text(
+                  'S3 云端存储',
+                  style: TextStyle(
+                    fontFamily: 'Manrope',
+                    fontWeight: FontWeight.bold,
+                    fontSize: 20,
+                    color: AppColors.onSurface,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.all(24),
+              decoration: BoxDecoration(
+                color: AppColors.surfaceContainerLow,
+                borderRadius: BorderRadius.circular(32),
+              ),
+              child: Column(
+                children: [
+                  _buildInputField(
+                    label: 'Endpoint (可选)',
+                    controller: _s3EndpointController,
+                    hint: 'https://s3.amazonaws.com 或 MinIO 地址',
+                  ),
+                  const SizedBox(height: 16),
+                  _buildInputField(
+                    label: 'Bucket',
+                    controller: _s3BucketController,
+                    hint: '存储桶名称',
+                  ),
+                  const SizedBox(height: 16),
+                  _buildInputField(
+                    label: 'Region',
+                    controller: _s3RegionController,
+                    hint: 'us-east-1',
+                  ),
+                  const SizedBox(height: 16),
+                  _buildInputField(
+                    label: 'Access Key ID',
+                    controller: _s3AccessKeyIdController,
+                    hint: 'AKIA...',
+                  ),
+                  const SizedBox(height: 16),
+                  _buildInputField(
+                    label: 'Secret Access Key',
+                    controller: _s3SecretAccessKeyController,
+                    hint: 'Secret Key',
+                    isPassword: true,
+                  ),
+                  const SizedBox(height: 16),
+                  _buildInputField(
+                    label: '对象前缀 (可选)',
+                    controller: _s3PrefixController,
+                    hint: 'recordings/',
+                  ),
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('使用 Path-Style 访问'),
+                    subtitle: const Text('MinIO 等自建 S3 通常需要开启'),
+                    value: _s3UsePathStyle,
+                    onChanged: (value) => setState(() => _s3UsePathStyle = value),
+                  ),
+                ],
+              ),
+            ),
+
+            const SizedBox(height: 32),
+
             // Save Button
             SizedBox(
               width: double.infinity,
@@ -341,6 +438,12 @@ class _SettingsPageState extends State<SettingsPage> {
     _chatGptApiKeyController.dispose();
     _chatGptBaseUrlController.dispose();
     _chatGptModelController.dispose();
+    _s3EndpointController.dispose();
+    _s3BucketController.dispose();
+    _s3RegionController.dispose();
+    _s3AccessKeyIdController.dispose();
+    _s3SecretAccessKeyController.dispose();
+    _s3PrefixController.dispose();
     super.dispose();
   }
 } 

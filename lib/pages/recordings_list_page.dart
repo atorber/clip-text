@@ -1,20 +1,26 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../models/recording.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 import 'submit_transcribe_task_page.dart';
 import '../services/storage_service.dart';
+import '../services/s3_storage_service.dart';
+import 'settings_page.dart';
 import 'transcribe_task_detail_page.dart';
 import '../utils/colors.dart';
 
 class RecordingsListPage extends StatefulWidget {
+  const RecordingsListPage({super.key});
+
   @override
-  State<RecordingsListPage> createState() => _RecordingsListPageState();
+  State<RecordingsListPage> createState() => RecordingsListPageState();
 }
 
-class _RecordingsListPageState extends State<RecordingsListPage> {
+class RecordingsListPageState extends State<RecordingsListPage> {
   List<Recording> recordings = [];
   bool _loading = false;
   AudioPlayer? _player;
@@ -23,18 +29,17 @@ class _RecordingsListPageState extends State<RecordingsListPage> {
   Duration? _duration;
   Duration? _position;
   
-  // 存储录音文件路径到转写任务orderId的映射
+  // 录音路径 -> 转写 orderId（含处理中任务）
   Map<String, String> _transcriptionOrderIds = {};
+  Map<String, bool> _transcriptionCompleted = {};
+  Map<String, Map<String, String>> _cloudMeta = {};
+  String? _uploadingPath;
+
+  void refreshList() => _loadRecordings();
 
   @override
   void initState() {
     super.initState();
-    _loadRecordings();
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
     _loadRecordings();
   }
 
@@ -71,15 +76,19 @@ class _RecordingsListPageState extends State<RecordingsListPage> {
       
       // 检查每个录音是否有对应的转录任务
       final allTranscripts = await StorageService.getAllTranscripts();
+      final cloudMeta = await StorageService.getAllRecordingCloudMeta();
       final newTranscriptionOrderIds = <String, String>{};
+      final newTranscriptionCompleted = <String, bool>{};
       
       for (final recording in newRecordings) {
-        // 查找使用相同音频文件路径且有转录文本的任务
         for (final transcript in allTranscripts) {
-          if (transcript['recordingId'] == recording.filePath && 
-              transcript['text'] != null && 
-              (transcript['text'] as String).trim().isNotEmpty) {
-            newTranscriptionOrderIds[recording.filePath] = transcript['orderId'];
+          if (transcript['recordingId'] == recording.filePath) {
+            final orderId = transcript['orderId']?.toString();
+            if (orderId != null && orderId.isNotEmpty) {
+              newTranscriptionOrderIds[recording.filePath] = orderId;
+              newTranscriptionCompleted[recording.filePath] =
+                  (transcript['text'] as String?)?.trim().isNotEmpty ?? false;
+            }
             break;
           }
         }
@@ -88,11 +97,15 @@ class _RecordingsListPageState extends State<RecordingsListPage> {
       setState(() {
         recordings = newRecordings;
         _transcriptionOrderIds = newTranscriptionOrderIds;
+        _transcriptionCompleted = newTranscriptionCompleted;
+        _cloudMeta = cloudMeta;
       });
     } catch (e) {
       setState(() {
         recordings = [];
         _transcriptionOrderIds = {};
+        _transcriptionCompleted = {};
+        _cloudMeta = {};
       });
     } finally {
       setState(() => _loading = false);
@@ -105,11 +118,103 @@ class _RecordingsListPageState extends State<RecordingsListPage> {
       if (await file.exists()) {
         await file.delete();
       }
+      await StorageService.removeRecordingCloudMeta(rec.filePath);
+      await StorageService.deleteTranscriptsByRecordingId(rec.filePath);
     } catch (e) {
-      // 忽略删除文件的错误
       print('删除录音文件失败: $e');
     }
     await _loadRecordings();
+  }
+
+  Future<bool> _ensureS3Configured() async {
+    final config = await StorageService.getS3Config();
+    if (S3StorageService.isConfigured(config)) {
+      return true;
+    }
+    if (!mounted) return false;
+    final goSetting = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('未配置 S3'),
+        content: const Text('请先在设置中填写 S3 存储信息后再上传录音'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('取消')),
+          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('去设置')),
+        ],
+      ),
+    );
+    if (!mounted) return false;
+    if (goSetting == true) {
+      if (!mounted) return false;
+      Navigator.push(context, MaterialPageRoute(builder: (_) => SettingsPage()));
+    }
+    return false;
+  }
+
+  Future<void> _uploadRecordingToCloud(Recording rec) async {
+    if (!await _ensureS3Configured()) return;
+    if (_uploadingPath != null) return;
+
+    setState(() => _uploadingPath = rec.filePath);
+    try {
+      final result = await S3StorageService.uploadRecording(rec.filePath);
+      if (!mounted) return;
+      await _loadRecordings();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('已上传到云端: ${result.objectKey}')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('上传失败: $e')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _uploadingPath = null);
+      }
+    }
+  }
+
+  Future<void> _shareRecordingFile(Recording rec) async {
+    final file = File(rec.filePath);
+    if (!await file.exists()) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('录音文件不存在')),
+      );
+      return;
+    }
+
+    final fileName = p.basename(rec.filePath);
+    try {
+      await Share.shareXFiles(
+        [
+          XFile(
+            rec.filePath,
+            mimeType: 'audio/wav',
+            name: fileName,
+          ),
+        ],
+        text: '分享录音：$fileName',
+        subject: fileName,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('分享失败: $e')),
+      );
+    }
+  }
+
+  Future<void> _copyCloudUrl(Recording rec) async {
+    final url = _cloudMeta[rec.filePath]?['objectUrl'];
+    if (url == null || url.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: url));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('云端地址已复制')),
+    );
   }
 
   void _playRecording(Recording rec, int index) async {
@@ -219,7 +324,13 @@ class _RecordingsListPageState extends State<RecordingsListPage> {
               itemBuilder: (context, index) {
                 final rec = recordings[index];
                 final fileName = rec.filePath.split('/').last;
-                final bool hasTranscript = _transcriptionOrderIds.containsKey(rec.filePath);
+                final bool hasTranscriptTask = _transcriptionOrderIds.containsKey(rec.filePath);
+                final bool hasCompletedTranscript =
+                    _transcriptionCompleted[rec.filePath] == true;
+                final bool isPendingTranscript =
+                    hasTranscriptTask && !hasCompletedTranscript;
+                final bool isUploaded = _cloudMeta.containsKey(rec.filePath);
+                final bool isUploading = _uploadingPath == rec.filePath;
 
                 return Container(
                   margin: const EdgeInsets.only(bottom: 12),
@@ -259,7 +370,7 @@ class _RecordingsListPageState extends State<RecordingsListPage> {
                                         overflow: TextOverflow.ellipsis,
                                       ),
                                     ),
-                                    if (hasTranscript) ...[
+                                    if (hasCompletedTranscript) ...[
                                       const SizedBox(width: 8),
                                       Container(
                                         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -271,6 +382,43 @@ class _RecordingsListPageState extends State<RecordingsListPage> {
                                           '已转录',
                                           style: TextStyle(
                                             color: AppColors.onPrimaryFixedVariant,
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.bold,
+                                            letterSpacing: 1.0,
+                                          ),
+                                        ),
+                                      ),
+                                    ] else if (isPendingTranscript) ...[
+                                      const SizedBox(width: 8),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: AppColors.surfaceContainerHighest,
+                                          borderRadius: BorderRadius.circular(4),
+                                        ),
+                                        child: Text(
+                                          '转写中',
+                                          style: TextStyle(
+                                            color: AppColors.onSurfaceVariant,
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.bold,
+                                            letterSpacing: 1.0,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                    if (isUploaded) ...[
+                                      const SizedBox(width: 8),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: AppColors.surfaceContainerHigh,
+                                          borderRadius: BorderRadius.circular(4),
+                                        ),
+                                        child: Text(
+                                          '已上传',
+                                          style: TextStyle(
+                                            color: AppColors.primary,
                                             fontSize: 10,
                                             fontWeight: FontWeight.bold,
                                             letterSpacing: 1.0,
@@ -389,6 +537,35 @@ class _RecordingsListPageState extends State<RecordingsListPage> {
                               onPressed: _stopRecording,
                             ),
                           IconButton(
+                            icon: Icon(Icons.share, color: AppColors.primary, size: 20),
+                            tooltip: '分享到微信等',
+                            onPressed: () => _shareRecordingFile(rec),
+                          ),
+                          IconButton(
+                            icon: isUploading
+                                ? SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: AppColors.primary,
+                                    ),
+                                  )
+                                : Icon(
+                                    isUploaded ? Icons.cloud_done : Icons.cloud_upload_outlined,
+                                    color: AppColors.primary,
+                                    size: 20,
+                                  ),
+                            tooltip: isUploaded ? '重新上传到云端' : '上传到 S3',
+                            onPressed: isUploading ? null : () => _uploadRecordingToCloud(rec),
+                          ),
+                          if (isUploaded)
+                            IconButton(
+                              icon: Icon(Icons.link, color: AppColors.onSurfaceVariant, size: 20),
+                              tooltip: '复制云端地址',
+                              onPressed: () => _copyCloudUrl(rec),
+                            ),
+                          IconButton(
                             icon: Icon(Icons.delete_outline, color: AppColors.error, size: 20),
                             tooltip: '删除',
                             onPressed: () async {
@@ -409,15 +586,16 @@ class _RecordingsListPageState extends State<RecordingsListPage> {
                             },
                           ),
                           const Spacer(),
-                          if (!hasTranscript)
+                          if (!hasTranscriptTask)
                             TextButton.icon(
-                              onPressed: () {
-                                Navigator.push(
+                              onPressed: () async {
+                                await Navigator.push(
                                   context,
                                   MaterialPageRoute(
                                     builder: (context) => SubmitTranscribeTaskPage(audioPath: rec.filePath),
                                   ),
                                 );
+                                await _loadRecordings();
                               },
                               icon: Icon(Icons.text_snippet, size: 16),
                               label: Text('转写'),
@@ -426,7 +604,28 @@ class _RecordingsListPageState extends State<RecordingsListPage> {
                                 textStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
                               ),
                             ),
-                          if (hasTranscript)
+                          if (isPendingTranscript)
+                            TextButton.icon(
+                              onPressed: () {
+                                final orderId = _transcriptionOrderIds[rec.filePath]!;
+                                Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (context) => TranscribeTaskDetailPage(
+                                      orderId: orderId,
+                                      autoStartAiChat: false,
+                                    ),
+                                  ),
+                                );
+                              },
+                              icon: Icon(Icons.hourglass_top, size: 16),
+                              label: Text('转写中'),
+                              style: TextButton.styleFrom(
+                                foregroundColor: AppColors.onSurfaceVariant,
+                                textStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                              ),
+                            ),
+                          if (hasCompletedTranscript)
                             TextButton.icon(
                               onPressed: () {
                                 final orderId = _transcriptionOrderIds[rec.filePath]!;
